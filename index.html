@@ -2403,10 +2403,10 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     showToast(`⤓ 엑셀로 저장했어요 (${rows.length}건)`);
   }
 
-  // ---- 현금 수거 (관리자 계정만) ----
-  // 매출 장부에서 결제방법이 현금·현금 현영인 결제만 모아, 관리자가 직접 수거한 것을 체크함.
+  // ---- 현금 수거 ----
+  // 매출 장부에서 결제방법이 현금·현금 현영인 결제만 모아, 대표가 직접 수거한 것을 체크함.
   // 체크는 원마다 centers/{원}/data/cashCollect 문서의 items.{장부 문서 id} 에 { at, by } 로 저장 (체크를 풀면 null).
-  // 다른 계정 화면에는 버튼과 목록이 나오지 않고, 이 문서를 불러오지도 않음.
+  // 보기는 모든 계정(자기 원만), 체크·해제는 대표(관리자 계정)만.
   function cashCollectRef(center) { return fbDb.collection("centers").doc(center).collection("data").doc("cashCollect"); }
   function isCashMethod(m) { return String(m || "").startsWith("현금"); }
   function cashKey(r) { return `${r.center}::${r.id}`; }
@@ -2418,9 +2418,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   function cashCancelled(r) { return r.status === "전액 취소" || ledgerAmount(r) <= 0; }
 
   function openCashCollect() {
-    if (!state.isAdmin) return;
     if (!state.cashView) {
-      state.cashView = { centers: "all", ...ledgerPresetRange("3months"), show: "todo", q: "",
+      state.cashView = { centers: state.isAdmin ? "all" : (fbCenter || ""), ...ledgerPresetRange("3months"), show: "todo", q: "",
         rows: null, marks: {}, markErrors: {}, loading: false, errors: [], loadedKey: "", keep: new Set() };
     }
     state.cashView.keep = new Set();
@@ -2435,7 +2434,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 
   async function loadCashView(force) {
     const cv = state.cashView;
-    if (!cv || !state.isAdmin) return;
+    if (!cv) return;
     const centers = ledgerCentersFor(cv.centers);
     const key = `${centers.join(",")}|${cv.from}|${cv.to}`;
     if (!force && cv.loadedKey === key && cv.rows) { renderCashResults(); return; }
@@ -2498,13 +2497,13 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         <button class="btn ghost" id="ccCloseBtn">닫기</button>
       </div>
       <div class="lg-filters">
-        <div class="lg-row">
+        ${state.isAdmin ? `<div class="lg-row">
           <span class="lg-label">원</span>
           <select id="ccCenter" class="sms-input">
             <option value="all" ${cv.centers === "all" ? "selected" : ""}>세 원 전체</option>
             ${CENTER_LIST.map(c => `<option value="${escapeHtml(c)}" ${cv.centers === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
           </select>
-        </div>
+        </div>` : `<div class="lg-row"><span class="lg-label">원</span><b>${escapeHtml(fbCenter || "")}</b><span class="lg-sub">· 보기만 할 수 있어요. 수거 체크는 대표만 해요.</span></div>`}
         <div class="lg-row">
           <span class="lg-label">기간</span>
           ${presets.map(([k, label]) => `<button class="rq-tab ${activePreset === k ? "active" : ""}" data-ccpreset="${k}">${label}</button>`).join("")}
@@ -2534,7 +2533,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       reload();
     };
     const centerSel = document.getElementById("ccCenter");
-    centerSel.addEventListener("change", () => { cv.centers = centerSel.value; reload(); });
+    if (centerSel) centerSel.addEventListener("change", () => { cv.centers = centerSel.value; reload(); });
     box.querySelectorAll("[data-ccpreset]").forEach(b => b.addEventListener("click", () => {
       const r = ledgerPresetRange(b.dataset.ccpreset);
       setRange(r.from, r.to);
@@ -2593,7 +2592,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       <tbody>${rows.map(r => {
         const mark = cashMark(r);
         const st = ledgerStatus(r);
-        const locked = !!cv.markErrors[r.center];
+        const locked = !state.isAdmin || !!cv.markErrors[r.center];   // 체크는 대표만
         return `<tr class="${mark ? "cc-done" : ""}">
           <td><input type="checkbox" class="cc-check" data-cc="${escapeHtml(cashKey(r))}" ${mark ? "checked" : ""} ${locked ? "disabled" : ""} aria-label="${escapeHtml(r.name)} 수거" /></td>
           <td class="mono">${escapeHtml(r.paidDate)}</td>${multi ? `<td>${escapeHtml(r.center)}</td>` : ``}
@@ -3703,7 +3702,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
           <button class="btn" id="calendarOpenBtn">📅 학사달력</button>
           <button class="btn" id="ledgerOpenBtn">📒 매출 장부</button>
           <button class="btn" id="shortTermOpenBtn">🏃 단기 수업</button>
-          ${state.isAdmin ? `<button class="btn" id="cashCollectOpenBtn">💵 현금 수거</button>` : ``}
+          <button class="btn" id="cashCollectOpenBtn">💵 현금 수거</button>
           <button class="btn primary" id="uploadBtn">⬆ 명단 업로드</button>
           ${state.activeDay ? `<button class="btn" id="captureBtn">📸 캡처</button><button class="btn" id="printBtn">🖨 인쇄</button>` : ``}
           <button class="btn" id="smsSettingsOpenBtn">⚙ 설정</button>
