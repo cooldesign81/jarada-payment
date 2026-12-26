@@ -108,3 +108,15 @@ test("보내는 날(월)이 공휴일이어도 화요일 수업분은 그대로 
   const out = await runReminders({ db, now: MON_9AM });
   assert.deepStrictEqual(out.results.find(r => r.center === A).created.map(c => c.name), ["정원준"]);
 });
+
+// ---- 지난주에 같은 회차를 결제했으면 안 보냄 (2026-12) ----
+test("지난주 주차 문서에 결제 체크된 같은 회차는 예약하지 않음", async () => {
+  // 정원준 종료일 11/28 → 이번 주(12/5) 명단에도 남음. 11/28 주에 결제 체크돼 있으면 보내지 않음
+  const s = seed();
+  s[`centers/${A}/weeks/2026-11-28`] = { checklist: { [sid(R.jw)]: { paid: true } } };
+  const db = fakeDb(s);
+  const out = await runReminders({ db, now: new Date("2026-11-30T09:00:00+09:00") });
+  const a = out.results.find(r => r.center === A);
+  assert.ok(!a.created.some(c => c.name === "정원준"), JSON.stringify(a));
+  assert.ok(a.created.some(c => c.name === "고도윤") === false);
+});

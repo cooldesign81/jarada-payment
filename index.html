@@ -2961,7 +2961,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   }
 
   // ---- 결제 안내 자동 예약 (smsQueue 문서 id "auto|원|주차|학생") ----
-  // 이 원 계정으로 결제 매니저를 연 누군가의 화면이, 이번 주 결제 대상 중 결제 안 한 학생을 수업 전날 설정 시각
+  // (2026-12 변경) 새 예약은 서버가 매일 오전 9시에 다음 날 수업분만 만듦. 아래 화면 코드는 결제 체크·취소·내용 변경만 반영.
+  // 예전 설명: 이 원 계정으로 결제 매니저를 연 누군가의 화면이, 이번 주 결제 대상 중 결제 안 한 학생을 수업 전날 설정 시각
   // (기본 19:00)으로 발송 대기열에 넣음. 학생마다 한 번만 (트랜잭션이라 여러 화면이 동시에 열어도 겹치지 않음).
   // 결제를 체크하면 그 예약을 바로 취소하고, 체크를 풀면 시간이 남았을 때 다시 대기로 돌림.
   // 실제 발송은 지금처럼 서버가 대기열(status: pending, scheduleAt)을 보고 처리 — 취소된 문자는 보내지 않음.
@@ -2985,6 +2986,32 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return new Date(`${fmt(sendDate)}T${autoReminderTime()}:00+09:00`);
   }
   // 이번 주 그 요일 수업이 공휴일·방학(학사달력)이라 쉬는 날인지 — 쉬면 결제 안내를 보내지 않음 (서버와 같은 규칙)
+  // 화면이 일주일치를 미리 예약하던 방식은 끔 (2026-12). 서버가 매일 오전 9시에 다음 날 수업분만 예약하고,
+  // 그 사이 결제 체크하면 화면이 바로 취소함
+  const AUTO_REMINDER_CLIENT_CREATES = false;
+  // 지난 주에 같은 회차(이름·반·종료일)를 결제 체크했으면 이번 주에도 결제한 것으로 봄 (명단을 아직 안 올린 경우) — 서버와 같은 규칙
+  const earlierWeekCache = {};
+  async function autoReminderEarlierPaid(students, nextSaturday) {
+    const weeks = new Set();
+    for (const s of students) {
+      const end = toDate(s.endDateISO);
+      if (!end) continue;
+      let w = nextWeekRange(end).nextSaturday;
+      for (let i = 0; i < 12 && w.getTime() < nextSaturday.getTime(); i++, w = addDays(w, 7)) weeks.add(fmt(w));
+    }
+    const paid = new Set();
+    for (const wk of weeks) {
+      const key = `${fbCenter}|${wk}`;
+      if (!earlierWeekCache[key] || Date.now() - earlierWeekCache[key].at > 10 * 60 * 1000) {
+        try {
+          const snap = await centerWeekRef(wk).get();
+          earlierWeekCache[key] = { at: Date.now(), cl: ((snap.exists && snap.data()) || {}).checklist || {} };
+        } catch (e) { earlierWeekCache[key] = { at: Date.now(), cl: {} }; }
+      }
+      for (const [id, c] of Object.entries(earlierWeekCache[key].cl)) if (c && c.paid) paid.add(id);
+    }
+    return paid;
+  }
   function autoReminderClassOff(s) {
     const offset = DAY_OFFSET[s.day];
     if (offset === undefined) return false;
@@ -3049,13 +3076,14 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     if (autoReminderRunning) { scheduleAutoReminders(); return; }
     autoReminderRunning = true;
     try {
+      const earlierPaid = await autoReminderEarlierPaid(getAllStudentsList(), nextWeekRange(state.refDate).nextSaturday);
       for (const s of getAllStudentsList()) {
         if (fbCenter !== center || weekKey() !== wk || !state.autoReminder.enabled) break;
         const c = state.checklist[s.id] || {};
         const id = autoReminderId(center, wk, s.id);
         const ref = smsQueueRef().doc(id);
         const existing = state.autoReminders[id];
-        if (c.paid) {
+        if (c.paid || earlierPaid.has(s.id)) {
           // 다른 화면에서 결제 체크했는데 취소가 안 됐던 예약도 여기서 정리
           if (existing && existing.status === "pending") {
             try {
@@ -3081,6 +3109,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         const recipients = [{ phone, name: s.name, message, subject }];
         try {
           if (!existing) {
+            // 새 예약은 서버(매일 오전 9시, 다음 날 수업분)만 만듦 — 화면은 결제·취소 반영만
+            if (!AUTO_REMINDER_CLIENT_CREATES) continue;
             const data = {
               center, status: "pending", testMode: !!ar.testMode, scheduleAt: at.toISOString(),
               createdAt: Date.now(), createdBy: myEmail(), recipients,
@@ -4323,7 +4353,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         </div>
         <div class="sms-hint" id="arStatus" style="font-weight: 700;">${escapeHtml(autoReminderStatusText())}</div>
         <div class="sms-hint" id="arServerStatus">${escapeHtml(autoReminderServerText())}</div>
-        <div class="sms-hint">켜 두면 이 원 계정으로 누군가 결제 매니저를 열 때마다, 이번 주 결제 대상 중 결제 안 한 학생을 수업 전날 정한 시각으로 문자 대기열에 예약해요. 학생마다 한 번만 예약돼요. 결제를 체크하면 그 학생 예약은 바로 취소되고, 체크를 풀면 시간이 남아 있을 때 다시 예약돼요. 원비를 고치면 아직 안 보낸 문자에도 반영돼요. 예약된 문자는 '문자 대기열'에서 확인하고 직접 취소할 수 있어요. 끄면 이번 주 아직 안 보낸 자동 예약은 모두 취소돼요. 보낼 시각이 이미 지났거나 연락처가 없는 학생은 예약하지 않아요. 서버 자동 예약을 설치하면 매일 오전 9시에 서버가 다음 날 수업 학생을 예약해서, 아무도 이 화면을 열지 않는 날(예: 월요일 저녁에 보내는 화요일 수업 문자)에도 빠지지 않아요. 보내는 시각은 오전 9시 이후로 정해 주세요.</div>
+        <div class="sms-hint">켜 두면 서버가 매일 오전 9시에 <b>다음 날 수업이 있는 학생 중 결제 안 한 학생</b>을 확인해서, 오늘 정한 시각(기본 저녁 7시)으로 문자 대기열에 예약해요. 그 사이에 결제를 체크하면 그 학생 문자는 바로 취소되고, 체크를 풀면 시간이 남아 있을 때 다시 대기로 돌아가요. 지난주에 같은 회차를 결제 체크한 학생(명단을 아직 다시 안 올린 경우)과 수업일이 공휴일·방학인 학생에게는 보내지 않아요. 원비를 고치면 아직 안 보낸 문자에도 반영돼요. 예약된 문자는 '문자 대기열'에서 확인하고 직접 취소할 수 있어요. 끄면 아직 안 보낸 자동 예약은 모두 취소돼요. 보내는 시각은 오전 9시 이후로 정해 주세요.</div>
       </div>
 
       <div class="sms-section" style="border-top: 1px solid var(--line); padding-top: 14px;">

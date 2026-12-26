@@ -3,7 +3,7 @@
 // smsQueue 에 예약. 실제 발송은 지금처럼 sms-relay 가 1분마다 대기열을 보고 처리함.
 // - 원마다 결제 매니저 설정의 autoReminder.enabled 가 켜져 있고 문자 계정(smsSettings)이 있을 때만
 // - 문서 id 는 결제 매니저 화면과 같은 "auto|원|주차|학생" → 이미 있으면 만들지 않음(create)
-// - 이미 결제 체크된 학생은 예약하지 않고, 대기 중인 예약이 있으면 취소
+// - 이미 결제 체크된 학생(지난 주에 같은 회차를 결제 체크한 학생 포함)은 예약하지 않고, 대기 중인 예약이 있으면 취소
 // - 보낼 시각이 이미 지났으면 예약하지 않음
 const core = require("./core");
 
@@ -21,6 +21,26 @@ function classOff(date, cal) {
     if ((cal.holidays || []).some(h => h.date === sat)) return true;
   }
   return false;
+}
+
+// 지난 주에 이미 결제 체크된 같은 회차(이름·반·종료일이 같은 id)는 이번 주에도 결제한 것으로 봄.
+// 결제 후 명단 엑셀을 아직 다시 올리지 않아 종료일이 그대로면 이번 주 명단에 '미결제'로 다시 들어오기 때문.
+// 종료일이 있는 주부터 지난주까지의 주차 문서를 확인 (최대 12주)
+async function paidInEarlierWeeks(db, center, students, nextSaturday) {
+  const weeks = new Set();
+  for (const s of students) {
+    const end = core.toDate(s.endDateISO);
+    if (!end) continue;
+    let w = core.nextWeekRange(end).nextSaturday;
+    for (let i = 0; i < 12 && w.getTime() < nextSaturday.getTime(); i++, w = core.addDays(w, 7)) weeks.add(core.fmt(w));
+  }
+  const paid = new Set();
+  for (const wk of weeks) {
+    const snap = await db.doc(`centers/${center}/weeks/${wk}`).get();
+    const cl = ((snap.exists && snap.data()) || {}).checklist || {};
+    for (const [id, c] of Object.entries(cl)) if (c && c.paid) paid.add(id);
+  }
+  return paid;
 }
 
 function parseYmd(v) {
@@ -62,12 +82,13 @@ async function runForCenter({ db, center, now, classDate, dryRun }) {
     autoReminder: ar,
   };
   const students = core.studentsForWeek(rows, nextSaturday, ctx.calendar).filter(s => s.day === letter);
+  const earlierPaid = await paidInEarlierWeeks(db, center, students, nextSaturday);
 
   for (const s of students) {
     const id = core.autoReminderId(center, wk, s.id);
     const ref = db.collection("smsQueue").doc(id);
     const c = checklist[s.id] || {};
-    if (c.paid) {
+    if (c.paid || earlierPaid.has(s.id)) {
       out.paid++;
       if (!dryRun) {
         const did = await db.runTransaction(async tx => {
