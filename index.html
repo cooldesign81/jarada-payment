@@ -2980,12 +2980,16 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     const offset = DAY_OFFSET[s.day];
     if (offset === undefined) return null;
     const { nextMonday } = nextWeekRange(state.refDate);
-    let sendDate = addDays(addDays(nextMonday, offset), -1);
-    // 보내는 날이 공휴일·방학(학사달력)이면 그 전날로 당겨서 보냄 (예: 12/25 저녁 → 12/24 저녁). 서버(payment-reminder)와 같은 규칙
-    const cal = state.calendar || { holidays: [], vacations: [] };
-    const off = d => { const iso = fmt(d); return (cal.holidays || []).some(h => h.date === iso) || (cal.vacations || []).some(v => iso >= v.start && iso <= v.end); };
-    for (let i = 0; i < 14 && off(sendDate); i++) sendDate = addDays(sendDate, -1);
+    const classDate = addDays(nextMonday, offset);
+    const sendDate = addDays(classDate, -1);
     return new Date(`${fmt(sendDate)}T${autoReminderTime()}:00+09:00`);
+  }
+  // 이번 주 그 요일 수업이 공휴일·방학(학사달력)이라 쉬는 날인지 — 쉬면 결제 안내를 보내지 않음 (서버와 같은 규칙)
+  function autoReminderClassOff(s) {
+    const offset = DAY_OFFSET[s.day];
+    if (offset === undefined) return false;
+    const { nextMonday } = nextWeekRange(state.refDate);
+    return isBlocked(addDays(nextMonday, offset), state.calendar || { holidays: [], vacations: [] });
   }
   function autoReminderContent(s) {
     const ar = state.autoReminder;
@@ -3061,6 +3065,15 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
           }
           continue;
         }
+        if (autoReminderClassOff(s)) {
+          if (existing && existing.status === "pending" && (!existing.scheduleAt || new Date(existing.scheduleAt).getTime() > Date.now() + 60 * 1000)) {
+            try {
+              await updateAutoReminderIf(ref, d => d.status === "pending",
+                { status: "cancelled", cancelReason: "holiday", cancelledAt: Date.now(), cancelledBy: myEmail() });
+            } catch (e) {}
+          }
+          continue;
+        }
         const phone = String(s.phone || "").replace(/[^0-9]/g, "");
         const at = autoReminderSendAt(s);
         if (!phone || !at || at.getTime() <= Date.now() + 60 * 1000) continue;
@@ -3077,9 +3090,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
               const snap = await tx.get(ref);
               if (!snap.exists) tx.set(ref, data);
             });
-          } else if (existing.status === "cancelled" && (existing.cancelReason === "paid" || existing.cancelReason === "off")) {
+          } else if (existing.status === "cancelled" && ["paid", "off", "holiday"].includes(existing.cancelReason)) {
             // 결제 체크를 풀었거나 자동 예약을 다시 켰을 때 되살림
-            await updateAutoReminderIf(ref, d => d.status === "cancelled" && (d.cancelReason === "paid" || d.cancelReason === "off"),
+            await updateAutoReminderIf(ref, d => d.status === "cancelled" && ["paid", "off", "holiday"].includes(d.cancelReason),
               { status: "pending", cancelReason: null, scheduleAt: at.toISOString(), recipients, testMode: !!ar.testMode, updatedAt: Date.now(), updatedBy: myEmail() });
           } else if (existing.status === "pending") {
             // 원비·문자 내용·보내는 시각·테스트 모드가 바뀌었으면 아직 안 보낸 예약에 반영
@@ -4518,7 +4531,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
             <span class="r-name">${escapeHtml(r.name || "")}${r.auto ? ` <span class="lg-badge" title="결제 안내 자동 예약">자동</span>` : ``}</span>
             <span class="r-when">${escapeHtml(whenText)}</span>
             <span class="r-msg">${escapeHtml((r.message || "").slice(0, 30))}</span>
-            <span class="${st.cls}">${st.text}${r.status === "failed" && r.error ? `(${escapeHtml(r.error)})` : ""}${r.status === "cancelled" && r.cancelReason === "paid" ? " (결제함)" : r.status === "cancelled" && r.cancelReason === "off" ? " (자동 예약 끔)" : ""}</span>
+            <span class="${st.cls}">${st.text}${r.status === "failed" && r.error ? `(${escapeHtml(r.error)})` : ""}${r.status === "cancelled" && r.cancelReason === "paid" ? " (결제함)" : r.status === "cancelled" && r.cancelReason === "off" ? " (자동 예약 끔)" : r.status === "cancelled" && r.cancelReason === "holiday" ? " (쉬는 날 수업)" : ""}</span>
             ${canCancel ? `<button class="btn ghost" data-cancel-doc="${escapeHtml(r.id)}">취소</button>` : ``}
           </div>
           ${isExpanded ? `

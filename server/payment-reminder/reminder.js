@@ -13,12 +13,22 @@ function isAlreadyExists(e) {
   return !!e && (e.code === 6 || e.code === "already-exists" || /ALREADY_EXISTS|already exists/i.test(String(e.message || "")));
 }
 
+function classOff(date, cal) {
+  if (!cal) return false;
+  if (core.isBlocked(date, cal)) return true;
+  if (date.getDay() === 0) {
+    const sat = core.fmt(core.addDays(date, -1));
+    if ((cal.holidays || []).some(h => h.date === sat)) return true;
+  }
+  return false;
+}
+
 function parseYmd(v) {
   const [y, m, d] = String(v).split("-").map(Number);
   return new Date(y, m - 1, d);
 }
 
-async function runForCenter({ db, center, now, classDate, sendDate = null, dryRun }) {
+async function runForCenter({ db, center, now, classDate, dryRun }) {
   const out = { center, classDate: core.fmt(classDate), created: [], alreadyScheduled: 0, paid: 0, cancelled: 0, noPhone: 0, note: "" };
   const configSnap = await db.doc(`centers/${center}/data/config`).get();
   const config = (configSnap.exists && configSnap.data()) || {};
@@ -30,11 +40,14 @@ async function runForCenter({ db, center, now, classDate, sendDate = null, dryRu
   const letter = core.DAY_LETTERS[classDate.getDay()];
   const { nextSaturday } = core.nextWeekRange(classDate);
   const wk = core.fmt(nextSaturday);
-  const sendAt = new Date(`${core.fmt(sendDate || core.addDays(classDate, -1))}T${core.reminderTime(ar)}:00+09:00`);
+  const sendAt = new Date(`${core.fmt(core.addDays(classDate, -1))}T${core.reminderTime(ar)}:00+09:00`);
   out.week = wk;
   out.day = letter;
   out.sendAt = sendAt.toISOString();
   if (sendAt.getTime() <= now.getTime() + 60 * 1000) { out.note = "보낼 시각이 이미 지남"; return out; }
+  // 수업일이 공휴일·방학(학사달력)이면 그 수업은 없으므로 안내 문자를 보내지 않음.
+  // 토요일이 공휴일이면 그 다음 일요일도 쉼 (결제 매니저 화면과 같은 규칙)
+  if (classOff(classDate, config.calendar)) { out.note = "수업일이 쉬는 날(공휴일·방학)이라 보내지 않음"; return out; }
 
   const [rosterSnap, weekSnap] = await Promise.all([
     db.doc(`centers/${center}/data/roster`).get(),
@@ -92,34 +105,6 @@ async function runForCenter({ db, center, now, classDate, sendDate = null, dryRu
   return out;
 }
 
-// 공휴일·방학에는 문자를 보내지 않음 (학사달력 = 결제 매니저 설정의 calendar).
-// - 오늘이 쉬는 날이면 아무것도 예약하지 않음
-// - 내일이 쉬는 날이면, 그 다음 날 수업 학생도 오늘 저녁에 미리 보냄 (예: 12/24 저녁에 12/25·12/26 수업분)
-//   쉬는 날 수업은 화면·서버 모두 명단 계산에서 빠지므로 대상이 없어 자연히 건너뜀
-function isOffDay(date, cal) { return !!cal && core.isBlocked(date, cal); }
-async function runCenterDay({ db, center, now, classDate, explicit, dryRun }) {
-  if (explicit) return runForCenter({ db, center, now, classDate, dryRun });
-  const snap = await db.doc(`centers/${center}/data/config`).get();
-  const cal = ((snap.exists && snap.data()) || {}).calendar || { holidays: [], vacations: [] };
-  const today = core.startOfDay(now);
-  if (isOffDay(today, cal)) return { center, classDate: core.fmt(classDate), created: [], note: "오늘은 쉬는 날(공휴일·방학)이라 보내지 않음" };
-  const parts = [];
-  let d = classDate;
-  for (let i = 0; i < 14; i++) {
-    parts.push(await runForCenter({ db, center, now, classDate: d, sendDate: today, dryRun }));
-    if (!isOffDay(d, cal)) break; // 이 수업일이 평일이면 그 다음 날은 내일 처리
-    d = core.addDays(d, 1);
-  }
-  if (parts.length === 1) return parts[0];
-  const sum = k => parts.reduce((n, p) => n + (p[k] || 0), 0);
-  return {
-    ...parts[0], classDate: parts.map(p => p.classDate).join(","), day: parts.map(p => p.day || "").join(""),
-    created: parts.flatMap(p => p.created || []), alreadyScheduled: sum("alreadyScheduled"), paid: sum("paid"),
-    cancelled: sum("cancelled"), noPhone: sum("noPhone"), note: parts.map(p => p.note).filter(Boolean).join(" / "),
-    error: parts.map(p => p.error).filter(Boolean).join(" / ") || undefined,
-  };
-}
-
 // now: 지금 시각, targetDate: "YYYY-MM-DD" 로 수업 날짜를 직접 지정(시험용, 없으면 내일)
 async function runReminders({ db, now = new Date(), targetDate = null, dryRun = false, onlyCenter = null }) {
   const classDate = targetDate ? parseYmd(targetDate) : core.addDays(core.startOfDay(now), 1);
@@ -129,7 +114,7 @@ async function runReminders({ db, now = new Date(), targetDate = null, dryRun = 
   for (const center of centers) {
     let r;
     try {
-      r = await runCenterDay({ db, center, now, classDate, explicit: !!targetDate, dryRun });
+      r = await runForCenter({ db, center, now, classDate, dryRun });
     } catch (e) {
       r = { center, classDate: core.fmt(classDate), error: String((e && e.message) || e) };
     }
@@ -147,4 +132,4 @@ async function runReminders({ db, now = new Date(), targetDate = null, dryRun = 
   return { ok: results.every(r => !r.error), dryRun, now: now.toISOString(), classDate: core.fmt(classDate), results };
 }
 
-module.exports = { runReminders, runForCenter, runCenterDay };
+module.exports = { runReminders, runForCenter };

@@ -92,9 +92,9 @@ test("일요일에 실행하면 월요일 수업(다음 주)을 일 19:00로 예
   assert.strictEqual(db.store.get(`smsQueue/auto|${A}|2026-11-28|${sid(mon)}`).scheduleAt, "2026-11-22T10:00:00.000Z");
 });
 
-// ---- 공휴일·방학에는 보내지 않기 (2026-12) ----
-test("공휴일 당일 오전 9시: 아무것도 예약하지 않음", async () => {
-  const s = seed(); s[`centers/${A}/data/config`].calendar = { holidays: [{ date: "2026-11-23", label: "임시" }], vacations: [] };
+// ---- 수업일이 쉬는 날이면 안내 안 보냄 (2026-12) ----
+test("수업일(화)이 공휴일이면 월 저녁 예약을 만들지 않음", async () => {
+  const s = seed(); s[`centers/${A}/data/config`].calendar = { holidays: [{ date: "2026-11-24", label: "임시" }], vacations: [] };
   const db = fakeDb(s);
   const out = await runReminders({ db, now: MON_9AM });
   const a = out.results.find(r => r.center === A);
@@ -102,12 +102,9 @@ test("공휴일 당일 오전 9시: 아무것도 예약하지 않음", async () 
   assert.match(a.note, /쉬는 날/);
   assert.ok(!db.store.get(idOf(R.jw)));
 });
-test("내일이 공휴일이면 모레 수업분도 오늘 저녁에 미리 예약", async () => {
-  // 월 11/23 오전: 화 11/24 공휴일 → 화 수업분 + 수 11/25 수업분을 월 19:00에
-  const s = seed(); s[`centers/${A}/data/config`].calendar = { holidays: [{ date: "2026-11-24", label: "임시" }], vacations: [] };
+test("보내는 날(월)이 공휴일이어도 화요일 수업분은 그대로 예약", async () => {
+  const s = seed(); s[`centers/${A}/data/config`].calendar = { holidays: [{ date: "2026-11-23", label: "임시" }], vacations: [] };
   const db = fakeDb(s);
   const out = await runReminders({ db, now: MON_9AM });
-  const a = out.results.find(r => r.center === A);
-  assert.ok(a.created.some(c => c.name === "신지환A"), JSON.stringify(a));
-  assert.strictEqual(db.store.get(idOf(R.sj)).scheduleAt, "2026-11-23T10:00:00.000Z");
+  assert.deepStrictEqual(out.results.find(r => r.center === A).created.map(c => c.name), ["정원준"]);
 });
