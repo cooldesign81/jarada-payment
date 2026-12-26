@@ -2980,7 +2980,11 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     const offset = DAY_OFFSET[s.day];
     if (offset === undefined) return null;
     const { nextMonday } = nextWeekRange(state.refDate);
-    const sendDate = addDays(addDays(nextMonday, offset), -1);
+    let sendDate = addDays(addDays(nextMonday, offset), -1);
+    // 보내는 날이 공휴일·방학(학사달력)이면 그 전날로 당겨서 보냄 (예: 12/25 저녁 → 12/24 저녁). 서버(payment-reminder)와 같은 규칙
+    const cal = state.calendar || { holidays: [], vacations: [] };
+    const off = d => { const iso = fmt(d); return (cal.holidays || []).some(h => h.date === iso) || (cal.vacations || []).some(v => iso >= v.start && iso <= v.end); };
+    for (let i = 0; i < 14 && off(sendDate); i++) sendDate = addDays(sendDate, -1);
     return new Date(`${fmt(sendDate)}T${autoReminderTime()}:00+09:00`);
   }
   function autoReminderContent(s) {

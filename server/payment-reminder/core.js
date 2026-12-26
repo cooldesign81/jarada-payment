@@ -175,6 +175,6 @@ function reminderContent(s, ctx) {
 
 module.exports = {
   DAY_FULL, DAY_OFFSET, DAY_LETTERS, DEFAULT_TUITION_SETTINGS, DEFAULT_SMS_TITLE, DEFAULT_AUTO_TEMPLATE,
-  fmt, fmtShort, toDate, addDays, startOfDay, nextWeekRange, studentsForWeek, tuitionFor, amountFor,
+  fmt, fmtShort, toDate, addDays, startOfDay, nextWeekRange, isBlocked, studentsForWeek, tuitionFor, amountFor,
   fillTemplate, computeNextTerm, autoReminderId, autoReminderKey, reminderTime, reminderContent,
 };
