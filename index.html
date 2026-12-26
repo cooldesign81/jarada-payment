@@ -520,6 +520,10 @@
     background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.4); color: #fff;
     font-family: var(--sans); font-weight: 700; font-size: 12.5px; padding: 5px 12px; border-radius: 7px; cursor: pointer;
   }
+.roster-age{margin:8px 0;padding:8px 12px;border-radius:6px;background:#fff;border:1px solid #EEEEEE;color:#4E4E4E;font-size:13px;font-variant-numeric:tabular-nums}
+.roster-age .ra-ago{color:#767676;margin-left:4px}
+.roster-age.stale{background:#FFF4E5;border-color:#DE8619;color:#222222}
+.roster-age.stale .ra-ago{color:#DE8619;font-weight:700}
 </style>
 </head>
 <body>
@@ -3737,6 +3741,20 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     render();
   }
 
+  // 명단(원생 리스트) 마지막 업로드 날짜 — 이번 주(월요일 이후)에 안 올렸으면 경고색. 빼먹지 않게
+  function rosterAgeHtml() {
+    const t = state.rosterUpdatedAt;
+    if (!t || !state.rawRosterRows || !state.rawRosterRows.length) return "";
+    const d = new Date(t);
+    const days = Math.round((startOfDay(new Date()).getTime() - startOfDay(d).getTime()) / 86400000);
+    const thisMonday = mondayOf(startOfDay(new Date()));
+    const stale = d.getTime() < thisMonday.getTime();
+    const W = ["일","월","화","수","목","금","토"];
+    const when = `${d.getMonth() + 1}/${d.getDate()}(${W[d.getDay()]}) ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    const ago = days <= 0 ? "오늘" : `${days}일 전`;
+    return `<div class="roster-age${stale ? " stale" : ""}">📋 명단 업데이트: <b>${when}</b> <span class="ra-ago">${ago}</span>${stale ? ` — 이번 주에 아직 명단을 올리지 않았어요. 결제한 학생이 미결제로 남을 수 있으니 ⬆ 명단 업로드를 해 주세요.` : ""}</div>`;
+  }
+
   function render() {
     const app = document.getElementById("app");
     const { nextMonday, nextSaturday } = nextWeekRange(state.refDate);
@@ -3762,6 +3780,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     if (state.message) {
       html += `<div class="banner ${state.messageType}">${escapeHtml(state.message)}</div>`;
     }
+    html += rosterAgeHtml();
 
     if (!state.students) {
       html += `
@@ -5073,6 +5092,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       if (data && Array.isArray(data.rows) && data.rows.length) {
         state.rawRosterRows = data.rows;
         state.centerName = data.center || fbCenter || "";
+        state.rosterUpdatedAt = Number(data.updatedAt) || 0;
       } else {
         state.rawRosterRows = [];
       }
