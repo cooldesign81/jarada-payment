@@ -4503,7 +4503,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
               id: doc.id, name: r.name, phone: r.phone || "", message: r.message || "",
               status: data.status || "pending", scheduleAt: data.scheduleAt || null,
               processedAt: data.processedAt || 0, createdAt: data.createdAt || 0, error: data.error || "",
-              auto: !!data.auto, cancelReason: data.cancelReason || "",
+              auto: !!data.auto, cancelReason: data.cancelReason || "", createdBy: data.createdBy || "", createdAt: Number(data.createdAt) || 0,
             });
           });
         });
@@ -4586,6 +4586,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
           ${isExpanded ? `
             <div class="reserved-item-detail">
               <div><b>전화번호</b> ${escapeHtml(r.phone || "-")}</div>
+              ${r.createdBy || r.createdAt ? `<div style="margin-top:6px;"><b>예약한 곳</b> ${r.createdBy === "server" ? "서버 (매일 오전 9시 자동)" : escapeHtml(r.createdBy || "-")}${r.createdAt ? ` · ${fmt(new Date(r.createdAt))} ${pad(new Date(r.createdAt).getHours())}:${pad(new Date(r.createdAt).getMinutes())}` : ""}</div>` : ""}
               <div style="margin-top:6px; white-space: pre-wrap;"><b>전체 메시지</b><br/>${escapeHtml(r.message || "")}</div>
             </div>
           ` : ``}

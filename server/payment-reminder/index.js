@@ -13,9 +13,11 @@ functions.http("paymentReminder", async (req, res) => {
   const dryRun = q.dryRun === "1" || q.dryRun === "true";
   const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(q.date || "")) ? String(q.date) : null;
   const onlyCenter = q.center ? String(q.center) : null;
+  // ?cleanup=1: 저녁 점검(오후 6시 30분) — 새로 예약하지 않고, 쉬는 날 수업·결제한 학생의 대기 예약만 취소
+  const cleanupOnly = q.cleanup === "1" || q.cleanup === "true";
   try {
-    const result = await runReminders({ db: admin.firestore(), now: new Date(), targetDate, dryRun, onlyCenter });
-    console.log(JSON.stringify({ severity: "INFO", message: "payment-reminder", dryRun, classDate: result.classDate,
+    const result = await runReminders({ db: admin.firestore(), now: new Date(), targetDate, dryRun, onlyCenter, cleanupOnly });
+    console.log(JSON.stringify({ severity: "INFO", message: "payment-reminder", dryRun, cleanupOnly, classDate: result.classDate,
       results: result.results.map(r => ({ center: r.center, created: (r.created || []).length, already: r.alreadyScheduled, paid: r.paid, note: r.note, error: r.error })) }));
     res.status(result.ok ? 200 : 500).json(result);
   } catch (e) {

@@ -48,7 +48,7 @@ function parseYmd(v) {
   return new Date(y, m - 1, d);
 }
 
-async function runForCenter({ db, center, now, classDate, dryRun }) {
+async function runForCenter({ db, center, now, classDate, dryRun, cleanupOnly = false }) {
   const out = { center, classDate: core.fmt(classDate), created: [], alreadyScheduled: 0, paid: 0, cancelled: 0, noPhone: 0, note: "" };
   const configSnap = await db.doc(`centers/${center}/data/config`).get();
   const config = (configSnap.exists && configSnap.data()) || {};
@@ -67,7 +67,8 @@ async function runForCenter({ db, center, now, classDate, dryRun }) {
   if (sendAt.getTime() <= now.getTime() + 60 * 1000) { out.note = "보낼 시각이 이미 지남"; return out; }
   // 수업일이 공휴일·방학(학사달력)이면 그 수업은 없으므로 안내 문자를 보내지 않음.
   // 토요일이 공휴일이면 그 다음 일요일도 쉼 (결제 매니저 화면과 같은 규칙)
-  if (classOff(classDate, config.calendar)) { out.note = "수업일이 쉬는 날(공휴일·방학)이라 보내지 않음"; return out; }
+  // 쉬는 날이면 새로 만들지 않고, 이미 대기 중인 예약(예: 예전 화면이 미리 만든 것)은 취소
+  const off = classOff(classDate, config.calendar);
 
   const [rosterSnap, weekSnap] = await Promise.all([
     db.doc(`centers/${center}/data/roster`).get(),
@@ -83,6 +84,22 @@ async function runForCenter({ db, center, now, classDate, dryRun }) {
   };
   const students = core.studentsForWeek(rows, nextSaturday, ctx.calendar).filter(s => s.day === letter);
   const earlierPaid = await paidInEarlierWeeks(db, center, students, nextSaturday);
+
+  if (off) {
+    out.note = "수업일이 쉬는 날(공휴일·방학)이라 보내지 않음";
+    for (const s of students) {
+      const ref = db.collection("smsQueue").doc(core.autoReminderId(center, wk, s.id));
+      if (dryRun) { const x = await ref.get(); if (x.exists && x.data().status === "pending") out.cancelled++; continue; }
+      const did = await db.runTransaction(async tx => {
+        const snap = await tx.get(ref);
+        if (!snap.exists || snap.data().status !== "pending") return false;
+        tx.update(ref, { status: "cancelled", cancelReason: "holiday", cancelledAt: Date.now(), cancelledBy: "server" });
+        return true;
+      });
+      if (did) out.cancelled++;
+    }
+    return out;
+  }
 
   for (const s of students) {
     const id = core.autoReminderId(center, wk, s.id);
@@ -101,6 +118,8 @@ async function runForCenter({ db, center, now, classDate, dryRun }) {
       }
       continue;
     }
+    // 저녁 점검(cleanupOnly)은 취소만 하고 새로 예약하지 않음
+    if (cleanupOnly) continue;
     const phone = String(s.phone || "").replace(/[^0-9]/g, "");
     if (!phone) { out.noPhone++; continue; }
     const { message, subject } = core.reminderContent(s, ctx);
@@ -127,7 +146,7 @@ async function runForCenter({ db, center, now, classDate, dryRun }) {
 }
 
 // now: 지금 시각, targetDate: "YYYY-MM-DD" 로 수업 날짜를 직접 지정(시험용, 없으면 내일)
-async function runReminders({ db, now = new Date(), targetDate = null, dryRun = false, onlyCenter = null }) {
+async function runReminders({ db, now = new Date(), targetDate = null, dryRun = false, onlyCenter = null, cleanupOnly = false }) {
   const classDate = targetDate ? parseYmd(targetDate) : core.addDays(core.startOfDay(now), 1);
   const refs = await db.collection("centers").listDocuments();
   const centers = refs.map(r => r.id).filter(c => !onlyCenter || c === onlyCenter).sort();
@@ -135,13 +154,13 @@ async function runReminders({ db, now = new Date(), targetDate = null, dryRun = 
   for (const center of centers) {
     let r;
     try {
-      r = await runForCenter({ db, center, now, classDate, dryRun });
+      r = await runForCenter({ db, center, now, classDate, dryRun, cleanupOnly });
     } catch (e) {
       r = { center, classDate: core.fmt(classDate), error: String((e && e.message) || e) };
     }
     results.push(r);
     // 결제 매니저 설정 창에 마지막 실행 결과를 보여 주기 위한 기록 (시험 실행은 남기지 않음)
-    if (!dryRun && !(r.note === "자동 예약 꺼짐")) {
+    if (!dryRun && !cleanupOnly && !(r.note === "자동 예약 꺼짐")) {
       const summary = {
         lastRunAt: now.getTime(), classDate: r.classDate, day: r.day || "", note: r.note || "", error: r.error || "",
         created: (r.created || []).length, alreadyScheduled: r.alreadyScheduled || 0, paid: r.paid || 0,

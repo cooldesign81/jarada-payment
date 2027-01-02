@@ -120,3 +120,21 @@ test("지난주 주차 문서에 결제 체크된 같은 회차는 예약하지 
   assert.ok(!a.created.some(c => c.name === "정원준"), JSON.stringify(a));
   assert.ok(a.created.some(c => c.name === "고도윤") === false);
 });
+
+// ---- 쉬는 날 수업인데 이미 대기 중인 예약(예전 화면이 만든 것)은 취소 (2027-01) ----
+test("수업일이 방학이면 미리 있던 대기 예약을 취소", async () => {
+  const s = seed(); s[`centers/${A}/data/config`].calendar = { holidays: [], vacations: [{ start: "2026-11-24", end: "2026-11-26", label: "방학" }] };
+  const db = fakeDb(s);
+  db.store.set(idOf(R.jw), { status: "pending", auto: true, scheduleAt: "2026-11-23T10:00:00.000Z" });
+  const out = await runReminders({ db, now: MON_9AM });
+  const a = out.results.find(r => r.center === A);
+  assert.ok(a.cancelled >= 1, JSON.stringify(a));
+  assert.strictEqual(db.store.get(idOf(R.jw)).status, "cancelled");
+  assert.strictEqual(db.store.get(idOf(R.jw)).cancelReason, "holiday");
+});
+test("저녁 점검(cleanupOnly)은 새로 예약하지 않음", async () => {
+  const db = fakeDb(seed());
+  const out = await runReminders({ db, now: new Date("2026-11-23T18:30:00+09:00"), cleanupOnly: true });
+  assert.strictEqual(out.results.find(r => r.center === A).created.length, 0);
+  assert.ok(!db.store.get(idOf(R.jw)));
+});

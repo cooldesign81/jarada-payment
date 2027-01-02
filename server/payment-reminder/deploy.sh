@@ -64,6 +64,16 @@ gcloud scheduler jobs "$MODE" http "$JOB" \
   --attempt-deadline=120s >/dev/null
 echo "작업 $JOB ${MODE} 완료"
 
+# 저녁 점검: 매일 오후 6시 30분에 취소만 (쉬는 날 수업·결제한 학생). 오전 9시 뒤에 생긴 예약도 잡음
+JOB2="payment-reminder-evening"
+if gcloud scheduler jobs describe "$JOB2" --location="$REGION" >/dev/null 2>&1; then MODE2=update; else MODE2=create; fi
+gcloud scheduler jobs "$MODE2" http "$JOB2" \
+  --location="$REGION" --schedule="30 18 * * *" --time-zone="Asia/Seoul" \
+  --uri="${URL}?cleanup=1" --http-method=POST \
+  --oidc-service-account-email="$SA" --oidc-token-audience="$URL" \
+  --attempt-deadline=120s >/dev/null
+echo "작업 $JOB2 ${MODE2} 완료 (저녁 6시 30분 점검)"
+
 echo
 echo "[4/4] 시험 실행 — 내일 수업 학생 중 누구를 예약할지 보여 주기만 하고 실제로 예약하지는 않아요"
 curl -sS -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$URL?dryRun=1"
